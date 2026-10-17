@@ -21,13 +21,13 @@ required-features = ["edk2"]
 edk2 = []
 
 [dependencies]
-patina = "23"
-patina_acpi = "23"
-patina_adv_logger = "23"
-patina_dxe_core = "23"
-patina_ffs_extractors = "23"
-patina_smbios = "23"
-patina_stacktrace = "23"
+patina = "24"
+patina_acpi = "24"
+patina_adv_logger = "24"
+patina_dxe_core = "24"
+patina_ffs_extractors = "24"
+patina_smbios = "24"
+patina_stacktrace = "24"
 log = { version = "0.4", default-features = false, features = ["release_max_level_info"] }
 # The storage stack: virtio-blk over PCI, GPT, and FAT, published as Block I/O and
 # Simple File System so BDS and applications can read the ESP.

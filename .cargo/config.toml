@@ -28,3 +28,6 @@ rustflags = [
   "-C", "force-frame-pointers",
   "-C", "force-unwind-tables",
 ]
+
+[alias]
+xtask = "run --package xtask --"

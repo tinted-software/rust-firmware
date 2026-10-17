@@ -7,4 +7,4 @@ license.workspace = true
 [dependencies]
 
 [dev-dependencies]
-hadris-fat = "2.4"
+hadris-fat = "2.5"

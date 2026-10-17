@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["firmware", "platform", "testapp", "tools/mkesp", "tools/mkimage", "tools/rompatch"]
+members = ["firmware", "platform", "testapp", "tools/mkesp", "tools/mkimage", "tools/rompatch", "xtask"]
 # The patina sources are a submodule with a workspace of their own: it is a path
 # dependency, not a member.
 exclude = ["third_party/patina"]
