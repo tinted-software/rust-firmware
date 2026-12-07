@@ -46,8 +46,6 @@ pub enum PeError {
     WrongSubsystem,
     /// A relocation this loader does not implement.
     UnsupportedRelocation,
-    /// The image asks for more memory than the firmware has.
-    OutOfMemory,
 }
 
 /// `IMAGE_REL_BASED_HIGHLOW`: a 32-bit absolute address.
@@ -56,22 +54,9 @@ const RELOCATION_ABSOLUTE: u16 = 0;
 /// image's pointers are.
 const RELOCATION_DIR64: u16 = 10;
 
-/// Loads `bytes` into memory.
-pub fn load(bytes: &[u8]) -> Result<Loaded, PeError> {
-    let size_of_image = size_of_image(bytes)?;
-    // One allocation for the whole image, zeroed: the firmware's page allocator
-    // hands back zeroed pages, which is what the parts of a section beyond its
-    // raw data are supposed to be.
-    let memory = crate::uefi::mem::pages_for(r_efi::system::LOADER_CODE, size_of_image);
-    if memory.is_null() {
-        return Err(PeError::OutOfMemory);
-    }
-    load_at(bytes, memory as usize)
-}
-
 /// The size of the image the optional header declares: what a caller has to have
 /// room for before it can load anything.
-pub fn size_of_image(bytes: &[u8]) -> Result<usize, PeError> {
+fn size_of_image(bytes: &[u8]) -> Result<usize, PeError> {
     let nt = read_u32(bytes, 0x3c)? as usize;
     let size = read_u32(bytes, nt + 24 + 56)? as usize;
     if size == 0 {

@@ -121,42 +121,11 @@ pub fn emergency_write(s: &str) {
     }
 }
 
-/// Writes `value` as hexadecimal, without formatting or locking.
-pub fn emergency_hex(value: u64) {
-    emergency_write("0x");
-    for shift in (0..64).step_by(4).rev() {
-        let nibble = ((value >> shift) & 0xf) as u8;
-        UART.write_byte(if nibble < 10 {
-            b'0' + nibble
-        } else {
-            b'a' + nibble - 10
-        });
-    }
-}
-
 /// The sink behind `print!`/`println!`.
 pub fn _print(args: fmt::Arguments) {
     use fmt::Write;
     let _guard = LOCK.lock();
     let _ = (&UART).write_fmt(args);
-}
-
-/// A `Write`-style handle on the UART that needs no formatting, for code that
-/// runs before the console is initialised or from an interrupt.
-pub struct UartWriter;
-
-impl UartWriter {
-    #[inline]
-    pub fn write_byte(&self, byte: u8) {
-        UART.write_byte(byte);
-    }
-}
-
-/// Writes raw bytes straight to the UART, without locking or formatting.
-pub fn write(bytes: &[u8]) {
-    for byte in bytes {
-        UART.write_byte(*byte);
-    }
 }
 
 #[macro_export]

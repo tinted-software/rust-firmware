@@ -97,9 +97,6 @@ pub fn install() {
 pub unsafe extern "C" fn exception_handler(frame: *mut ExceptionFrame) {
     let frame = unsafe { &*frame };
     match frame.kind() {
-        // IRQs are the timer's, and are expected: hand them to the GIC, which
-        // dispatches and signals end of interrupt, then resume.
-        Kind::Irq => crate::arch::gic::handle_irq(),
         _ => {
             crate::println!("\r\n[trap] {:?} from {:?}", frame.kind(), frame.source());
             crate::println!(

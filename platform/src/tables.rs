@@ -11,28 +11,32 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 
+use patina::BinaryGuid;
+use patina::component::service::uefi_services::protocol::{Handle as UefiHandle, ProtocolServices};
 use patina::standard::efi;
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
 
 static SYSTEM_TABLE: AtomicPtr<efi::SystemTable> = AtomicPtr::new(core::ptr::null_mut());
 
 /// Finds the system table through the DXE core image's loaded-image protocol,
 /// and remembers it for the callbacks that have no component parameters.
 pub fn init(
-    boot_services: &StandardBootServices,
+    protocols: &dyn ProtocolServices,
     core_image: efi::Handle,
 ) -> Option<*mut efi::SystemTable> {
     let known = SYSTEM_TABLE.load(Ordering::Acquire);
     if !known.is_null() {
         return Some(known);
     }
+    let handle = UefiHandle::from_raw(core_image)?;
     // SAFETY: the handle is the DXE core's image handle, which Patina installs
     // the loaded-image protocol on before any component is dispatched.
-    let image = unsafe {
-        boot_services
-            .handle_protocol_unchecked(core_image, &efi::protocols::loaded_image::PROTOCOL_GUID)
-    }
-    .ok()? as *mut efi::protocols::loaded_image::Protocol;
+    let image = protocols
+        .interface_on_handle(
+            handle,
+            BinaryGuid::from(efi::protocols::loaded_image::PROTOCOL_GUID),
+        )
+        .ok()?
+        .as_raw() as *mut efi::protocols::loaded_image::Protocol;
     // SAFETY: the protocol interface is Patina's image record for the core.
     let table = unsafe { (*image).system_table };
     if table.is_null() {

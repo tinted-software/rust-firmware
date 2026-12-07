@@ -12,13 +12,20 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 
-use patina::component::{component, params::Handle};
+use patina::BinaryGuid;
+use patina::component::{
+    component,
+    params::Handle,
+    service::{
+        Service,
+        uefi_services::protocol::{ProtocolPtr, ProtocolServices},
+    },
+};
 use patina::error::{EfiError, Result};
 use patina::standard::efi::{
-    self, Boolean, Char16, Event, Guid,
+    self, Boolean, Char16, Event,
     protocols::{simple_text_input, simple_text_output},
 };
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
 
 use crate::tables;
 
@@ -31,8 +38,9 @@ const FR_TXFF: u32 = 1 << 5;
 const COLUMNS: i32 = 80;
 const ROWS: i32 = 25;
 
-static OUTPUT_GUID: Guid = simple_text_output::PROTOCOL_GUID;
-static INPUT_GUID: Guid = simple_text_input::PROTOCOL_GUID;
+const OUTPUT_GUID: BinaryGuid =
+    BinaryGuid::from_bytes(&simple_text_output::PROTOCOL_GUID.as_bytes());
+const INPUT_GUID: BinaryGuid = BinaryGuid::from_bytes(&simple_text_input::PROTOCOL_GUID.as_bytes());
 
 static WAIT_FOR_KEY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -399,8 +407,8 @@ pub struct Console;
 
 #[component]
 impl Console {
-    fn entry_point(self, boot_services: StandardBootServices, image: Handle) -> Result<()> {
-        let table = tables::init(&boot_services, *image).ok_or(EfiError::NotFound)?;
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>, image: Handle) -> Result<()> {
+        let table = tables::init(*protocols, *image).ok_or(EfiError::NotFound)?;
         let services = tables::boot_services();
         if services.is_null() {
             return Err(EfiError::NotReady);
@@ -431,22 +439,19 @@ impl Console {
             (*core::ptr::addr_of_mut!(INPUT)).wait_for_key = event;
             let output = core::ptr::addr_of_mut!(OUTPUT);
             let input = core::ptr::addr_of_mut!(INPUT);
-            let handle = boot_services.install_protocol_interface_unchecked(
-                None,
-                &OUTPUT_GUID,
-                output as *mut c_void,
-            )?;
-            boot_services.install_protocol_interface_unchecked(
-                Some(handle),
-                &INPUT_GUID,
-                input as *mut c_void,
-            )?;
+            let output_ptr =
+                ProtocolPtr::from_raw(output.cast()).ok_or(EfiError::InvalidParameter)?;
+            let input_ptr =
+                ProtocolPtr::from_raw(input.cast()).ok_or(EfiError::InvalidParameter)?;
+            let handle = protocols.install_interface(None, OUTPUT_GUID, output_ptr)?;
+            protocols.install_interface(Some(handle), INPUT_GUID, input_ptr)?;
 
-            (*table).console_out_handle = handle;
+            let raw_handle = handle.as_raw();
+            (*table).console_out_handle = raw_handle;
             (*table).con_out = output;
-            (*table).standard_error_handle = handle;
+            (*table).standard_error_handle = raw_handle;
             (*table).std_err = output;
-            (*table).console_in_handle = handle;
+            (*table).console_in_handle = raw_handle;
             (*table).con_in = input;
             tables::rechecksum(table);
         }

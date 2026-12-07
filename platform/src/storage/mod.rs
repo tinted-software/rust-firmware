@@ -24,13 +24,20 @@ pub(crate) mod virtio;
 use alloc::sync::Arc;
 use core::ffi::c_void;
 
-use patina::component::{component, params::Handle};
+use patina::BinaryGuid;
+use patina::component::{
+    component,
+    params::Handle,
+    service::{
+        Service,
+        uefi_services::protocol::{Handle as UefiHandle, ProtocolPtr, ProtocolServices},
+    },
+};
 use patina::error::{EfiError, Result};
 use patina::standard::efi::{
-    self, Guid,
+    Guid,
     protocols::{block_io, device_path as efi_device_path, simple_file_system},
 };
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
 
 use block::{BlockDevice, SubDevice};
 
@@ -43,9 +50,9 @@ pub struct Storage;
 
 #[component]
 impl Storage {
-    fn entry_point(self, boot_services: StandardBootServices, image: Handle) -> Result<()> {
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>, image: Handle) -> Result<()> {
         // The virtio HAL allocates DMA pages through the raw table.
-        crate::tables::init(&boot_services, *image).ok_or(EfiError::NotFound)?;
+        crate::tables::init(*protocols, *image).ok_or(EfiError::NotFound)?;
 
         let mut media_id = 1u32;
         let mut disks = 0;
@@ -69,13 +76,13 @@ impl Storage {
             // SAFETY: the interfaces are leaked, so they outlive boot services.
             unsafe {
                 let handle = install(
-                    &boot_services,
+                    *protocols,
                     None,
                     &DEVICE_PATH_GUID,
                     device_path::disk(device.slot, device.func).cast(),
                 )?;
                 install(
-                    &boot_services,
+                    *protocols,
                     Some(handle),
                     &BLOCK_IO_GUID,
                     blockio::new(Arc::clone(&disk), media_id, false),
@@ -97,9 +104,9 @@ impl Storage {
                 let path = device_path::partition(device.slot, device.func, &partition);
                 // SAFETY: as above.
                 let handle = unsafe {
-                    let handle = install(&boot_services, None, &DEVICE_PATH_GUID, path.cast())?;
+                    let handle = install(*protocols, None, &DEVICE_PATH_GUID, path.cast())?;
                     install(
-                        &boot_services,
+                        *protocols,
                         Some(handle),
                         &BLOCK_IO_GUID,
                         blockio::new(Arc::clone(&view), media_id, true),
@@ -114,7 +121,7 @@ impl Storage {
                 // SAFETY: as above.
                 unsafe {
                     install(
-                        &boot_services,
+                        *protocols,
                         Some(handle),
                         &SIMPLE_FILE_SYSTEM_GUID,
                         simplefs::new(filesystem, size, view.block_size()),
@@ -141,16 +148,16 @@ impl Storage {
 ///
 /// `interface` must be the structure `guid` names and outlive boot services.
 unsafe fn install(
-    boot_services: &StandardBootServices,
-    handle: Option<efi::Handle>,
+    protocols: &dyn ProtocolServices,
+    handle: Option<UefiHandle>,
     guid: &'static Guid,
     interface: *mut c_void,
-) -> Result<efi::Handle> {
-    // SAFETY: forwarded from the caller.
-    unsafe { boot_services.install_protocol_interface_unchecked(handle, guid, interface) }.map_err(
-        |status| {
+) -> Result<UefiHandle> {
+    let ptr = ProtocolPtr::from_raw(interface).ok_or(EfiError::InvalidParameter)?;
+    protocols
+        .install_interface(handle, BinaryGuid::from(guid), ptr)
+        .map_err(|status| {
             log::error!("storage: installing a protocol failed: {status:?}");
             EfiError::from(status)
-        },
-    )
+        })
 }

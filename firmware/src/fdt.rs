@@ -143,60 +143,6 @@ impl Fdt {
             }
         }
     }
-
-    /// `/chosen/bootargs`, the command line the boot stage passed.
-    pub fn bootargs(&self) -> Option<&str> {
-        let mut cursor = 0;
-        let mut depth = 0usize;
-        let mut in_chosen = false;
-        loop {
-            let token = self.u32_at(cursor);
-            cursor += 4;
-            match token {
-                TOKEN_BEGIN_NODE => {
-                    let name_start = self.base + self.struct_off + cursor;
-                    let mut len = 0;
-                    // SAFETY: as in `string`.
-                    loop {
-                        let byte =
-                            unsafe { core::ptr::read_volatile((name_start + len) as *const u8) };
-                        if byte == 0 {
-                            break;
-                        }
-                        len += 1;
-                    }
-                    let name = unsafe {
-                        core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                            name_start as *const u8,
-                            len,
-                        ))
-                    };
-                    cursor += len + 1;
-                    cursor = (cursor + 3) & !3;
-                    depth += 1;
-                    in_chosen = depth == 2 && name == "chosen";
-                }
-                TOKEN_END_NODE => {
-                    in_chosen = false;
-                    depth = depth.saturating_sub(1);
-                }
-                TOKEN_PROP => {
-                    let len = self.u32_at(cursor);
-                    let name_off = self.u32_at(cursor + 4);
-                    cursor += 8;
-                    let name = self.string(name_off);
-                    let value = self.property_value(cursor, len);
-                    cursor = (cursor + len as usize + 3) & !3;
-                    if in_chosen && name == "bootargs" {
-                        let end = value.iter().position(|&b| b == 0).unwrap_or(value.len());
-                        return core::str::from_utf8(&value[..end]).ok();
-                    }
-                }
-                TOKEN_END => return None,
-                _ => return None,
-            }
-        }
-    }
 }
 
 fn read_u32(address: usize) -> u32 {

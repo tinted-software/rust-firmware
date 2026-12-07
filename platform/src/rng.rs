@@ -5,11 +5,18 @@ use crate::storage::{
     pci,
     virtio::{EcamAccess, PlatformHal},
 };
-use core::{ffi::c_void, ptr::NonNull};
-use patina::component::{component, params::Handle};
-use patina::error::Result;
+use core::ptr::NonNull;
+use patina::BinaryGuid;
+use patina::component::{
+    component,
+    params::Handle,
+    service::{
+        Service,
+        uefi_services::protocol::{ProtocolPtr, ProtocolServices},
+    },
+};
+use patina::error::{EfiError, Result};
 use patina::standard::efi::{self, protocols::rng};
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
 use spin::Mutex;
 use virtio_drivers::device::common::Feature;
 use virtio_drivers::queue::VirtQueue;
@@ -136,8 +143,8 @@ struct Registry {
 pub struct Rng;
 #[component]
 impl Rng {
-    fn entry_point(self, boot_services: StandardBootServices, image: Handle) -> Result<()> {
-        crate::tables::init(&boot_services, *image);
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>, image: Handle) -> Result<()> {
+        crate::tables::init(*protocols, *image);
         let Some(source) = pci::devices().iter().find_map(Source::open) else {
             log::warn!("rng: no virtio entropy device; EFI RNG unavailable");
             return Ok(());
@@ -146,14 +153,9 @@ impl Rng {
             protocol: rng::Protocol { get_info, get_rng },
             source: Mutex::new(source),
         });
-        // SAFETY: protocol is the first field of a permanent allocation.
-        unsafe {
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &RNG_GUID,
-                registry.as_ptr() as *mut c_void,
-            )?;
-        }
+        let rng_ptr =
+            ProtocolPtr::from_raw(registry.as_ptr().cast()).ok_or(EfiError::InvalidParameter)?;
+        protocols.install_interface(None, BinaryGuid::from(RNG_GUID), rng_ptr)?;
         log::info!("rng: host-backed virtio entropy published as EFI RNG");
         Ok(())
     }

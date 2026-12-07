@@ -2,10 +2,17 @@
 
 use core::ffi::c_void;
 
-use patina::component::{component, params::Handle};
-use patina::error::Result;
+use patina::BinaryGuid;
+use patina::component::{
+    component,
+    params::Handle,
+    service::{
+        Service,
+        uefi_services::protocol::{ProtocolPtr, ProtocolServices},
+    },
+};
+use patina::error::{EfiError, Result};
 use patina::standard::efi::{self, protocols::graphics_output as gop};
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
 use virtio_drivers::device::gpu::VirtIOGpu;
 use virtio_drivers::transport::pci::PciTransport;
 use virtio_drivers::transport::pci::bus::PciRoot;
@@ -27,7 +34,10 @@ struct Display {
 
 impl Display {
     fn open(device: &pci::PciDevice) -> Option<Self> {
-        if !device.is_virtio() {
+        // PciTransport::drop resets its device. Filter IDs BEFORE opening a
+        // transport so probing cannot reset an already-live disk or RNG.
+        let id = (device.read32(0) >> 16) as u16;
+        if !device.is_virtio() || id != 0x1050 {
             return None;
         }
         device.enable();
@@ -66,8 +76,8 @@ pub struct Gop;
 
 #[component]
 impl Gop {
-    fn entry_point(self, boot_services: StandardBootServices, image: Handle) -> Result<()> {
-        crate::tables::init(&boot_services, *image);
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>, image: Handle) -> Result<()> {
+        crate::tables::init(*protocols, *image);
         let Some(device) = pci::devices()
             .iter()
             .find_map(|device| Display::open(device))
@@ -111,14 +121,9 @@ impl Gop {
         let registry = unsafe { &mut *registry.as_ptr() };
         registry.mode.info = &mut registry.info;
         registry.protocol.mode = &mut registry.mode;
-        // SAFETY: the registry is firmware-lifetime and its protocol is first.
-        unsafe {
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &GOP_GUID,
-                &mut registry.protocol as *mut _ as *mut c_void,
-            )?;
-        }
+        let gop_ptr = ProtocolPtr::from_raw(&mut registry.protocol as *mut _ as *mut c_void)
+            .ok_or(EfiError::InvalidParameter)?;
+        protocols.install_interface(None, BinaryGuid::from(GOP_GUID), gop_ptr)?;
         let base_addr = base as usize;
         log::info!("gop: virtio GPU {width}x{height}, framebuffer {base_addr:#x} ({size} bytes)");
         Ok(())

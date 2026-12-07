@@ -17,10 +17,13 @@ use core::{
 
 use patina::BinaryGuid;
 use patina::component::component;
+use patina::component::service::{
+    Service,
+    uefi_services::protocol::{ProtocolPtr, ProtocolServices},
+};
 use patina::error::{EfiError, Result};
 use patina::pi::protocol::{metronome, timer, watchdog};
-use patina::standard::efi::{self, Guid};
-use patina::uefi::boot_services::{BootServices, StandardBootServices};
+use patina::standard::efi;
 
 /// The EL1 physical timer's interrupt ID on QEMU `virt`: PPI 14.
 const TIMER_INTERRUPT: u64 = 30;
@@ -30,10 +33,6 @@ const DEFAULT_PERIOD: u64 = 100_000;
 
 const HARDWARE_INTERRUPT_GUID: BinaryGuid =
     BinaryGuid::from_string("2890B3EA-053D-1643-AD0C-D64808DA3FF1");
-static HARDWARE_INTERRUPT: Guid = HARDWARE_INTERRUPT_GUID.into_inner();
-static TIMER_GUID: Guid = timer::PROTOCOL_GUID.into_inner();
-static METRONOME_GUID: Guid = metronome::PROTOCOL_GUID.into_inner();
-static WATCHDOG_GUID: Guid = watchdog::PROTOCOL_GUID.into_inner();
 
 /// The first five members of `EFI_HARDWARE_INTERRUPT_PROTOCOL`, in EDK2's
 /// layout. Patina's own definition is private to its core; the ABI is what
@@ -138,17 +137,15 @@ extern "efiapi" fn timer_interrupt(source: u64, _context: *mut c_void) {
 
 extern "efiapi" fn register_handler(
     _this: *mut timer::TimerProtocol,
-    function: timer::EfiTimerNotify,
+    function: Option<timer::EfiTimerNotify>,
 ) -> efi::Status {
-    let address = function as usize;
-    // A null handler unregisters; r-efi's function-pointer type cannot be null,
-    // so a caller that passes one arrives here as address zero.
-    if address == 0 {
+    let Some(function) = function else {
         if NOTIFY.swap(0, Ordering::AcqRel) == 0 {
             return efi::Status::INVALID_PARAMETER;
         }
         return efi::Status::SUCCESS;
-    }
+    };
+    let address = function as usize;
     if NOTIFY
         .compare_exchange(0, address, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -221,7 +218,7 @@ static mut METRONOME: metronome::MetronomeProtocol = metronome::MetronomeProtoco
 
 extern "efiapi" fn watchdog_register(
     _this: *const watchdog::WatchdogProtocol,
-    _notify: watchdog::WatchdogTimerNotify,
+    _notify: Option<watchdog::WatchdogTimerNotify>,
 ) -> efi::Status {
     efi::Status::SUCCESS
 }
@@ -257,13 +254,11 @@ pub struct ArchProtocols;
 
 #[component]
 impl ArchProtocols {
-    fn entry_point(self, boot_services: StandardBootServices) -> Result<()> {
-        // SAFETY: the GUID names the hardware-interrupt protocol, and the layout
-        // above is its ABI.
-        let interrupts = unsafe {
-            boot_services.locate_protocol_unchecked(&HARDWARE_INTERRUPT, core::ptr::null_mut())
-        }
-        .map_err(|_| EfiError::NotReady)? as *mut HardwareInterrupt;
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>) -> Result<()> {
+        let interrupts = protocols
+            .locate_interface(HARDWARE_INTERRUPT_GUID)
+            .map_err(|_| EfiError::NotReady)?
+            .as_raw() as *mut HardwareInterrupt;
         INTERRUPTS.store(interrupts, Ordering::Release);
 
         // Arm before the source is enabled: registering enables it, and the
@@ -283,27 +278,19 @@ impl ArchProtocols {
             return Err(EfiError::DeviceError);
         }
 
-        // SAFETY: each interface is a static of the structure its GUID names,
-        // and it outlives boot services.
-        unsafe {
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &METRONOME_GUID,
-                core::ptr::addr_of_mut!(METRONOME) as *mut c_void,
-            )?;
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &WATCHDOG_GUID,
-                core::ptr::addr_of_mut!(WATCHDOG) as *mut c_void,
-            )?;
-            // Last: installing the timer is what makes the core register its
-            // tick handler.
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &TIMER_GUID,
-                core::ptr::addr_of_mut!(TIMER) as *mut c_void,
-            )?;
-        }
+        // Each interface is a static of the structure its GUID names, and it
+        // outlives boot services.
+        let metronome_ptr = ProtocolPtr::from_raw(core::ptr::addr_of_mut!(METRONOME).cast())
+            .ok_or(EfiError::InvalidParameter)?;
+        let watchdog_ptr = ProtocolPtr::from_raw(core::ptr::addr_of_mut!(WATCHDOG).cast())
+            .ok_or(EfiError::InvalidParameter)?;
+        let timer_ptr = ProtocolPtr::from_raw(core::ptr::addr_of_mut!(TIMER).cast())
+            .ok_or(EfiError::InvalidParameter)?;
+        protocols.install_interface(None, metronome::PROTOCOL_GUID, metronome_ptr)?;
+        protocols.install_interface(None, watchdog::PROTOCOL_GUID, watchdog_ptr)?;
+        // Last: installing the timer is what makes the core register its
+        // tick handler.
+        protocols.install_interface(None, timer::PROTOCOL_GUID, timer_ptr)?;
         log::info!(
             "timer: EL1 physical timer on interrupt {TIMER_INTERRUPT}, {} Hz counter",
             frequency()

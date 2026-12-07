@@ -223,17 +223,3 @@ pub fn init(ram_end: usize) {
     let leaked: *mut IdMap<El1And0> = alloc::boxed::Box::leak(alloc::boxed::Box::new(map));
     PAGETABLE.store(leaked as usize, Ordering::Release);
 }
-
-/// Maps a device window into the live page table, for a driver whose registers
-/// sit outside the windows mapped at bring-up.
-pub fn map_device_window(start: usize, end: usize) {
-    let map = PAGETABLE.load(Ordering::Acquire) as *mut IdMap<El1And0>;
-    assert!(!map.is_null(), "mmu: not initialised");
-    // SAFETY: the pointer is the leaked page table, which is never freed, and
-    // mapping a device window only writes new descriptors into it.
-    unsafe {
-        (*map)
-            .map_range(&MemoryRegion::new(start, end), DEVICE_WINDOW)
-            .expect("mmu: device window");
-    }
-}

@@ -115,7 +115,7 @@ impl ComponentInfo for TintedBoot {
         // Virtio-gpu scanout and EFI Graphics Output Protocol.
         add.component(gop::Gop);
         // SMBIOS: the provider owns the table, the platform owns the records.
-        add.component(patina_smbios::component::SmbiosProvider::new(
+        add.component(patina_smbios::component::provider::SmbiosProvider::new(
             smbios::VERSION_MAJOR,
             smbios::VERSION_MINOR,
         ));
@@ -142,6 +142,7 @@ impl PlatformInfo for TintedBoot {
     type MemoryInfo = Self;
     type ComponentInfo = Self;
     type Extractor = CompositeSectionExtractor;
+    const UEFI_SPEC_VERSION: patina::UefiSpecVersion = patina::UefiSpecVersion::V2_11;
 }
 
 static CORE: Core<TintedBoot> = Core::new(CompositeSectionExtractor::new());

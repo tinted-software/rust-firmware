@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use hadris_fat::sync::{FatVolume, FatVolumeBuilder, FatVolumeReadExt, Read};
+use hadris_fat::sync::{FatVolume, FatVolumeBuilder, FatVolumeReadExt};
 
 #[test]
 fn the_image_mounts_and_holds_the_boot_image() {
@@ -44,13 +44,18 @@ fn the_image_mounts_and_holds_the_boot_image() {
         .expect("the boot image");
     let mut reader = volume.read_file(&image_entry).expect("a reader");
     let mut buffer = vec![0u8; image_entry.len() as usize];
-    reader.read_exact(&mut buffer).expect("the image reads");
+    let mut done = 0;
+    while done < buffer.len() {
+        let n = reader.read(&mut buffer[done..]).expect("the image reads");
+        assert!(n > 0, "unexpected EOF while reading boot image");
+        done += n;
+    }
     assert_eq!(&buffer[0..2], b"MZ", "a PE image starts with MZ");
 }
 
-fn root_for<'a>(
+fn root_for<'a, 'b>(
     entry: &hadris_fat::sync::FileEntry,
-    volume: &'a FatVolume<Cursor<&[u8]>>,
-) -> hadris_fat::sync::FatDir<'a, Cursor<&[u8]>> {
+    volume: &'a FatVolume<Cursor<&'b [u8]>>,
+) -> hadris_fat::sync::FatDir<'a, Cursor<&'b [u8]>> {
     volume.open_dir_entry(entry).expect("a directory")
 }

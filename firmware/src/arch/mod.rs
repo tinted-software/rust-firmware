@@ -15,10 +15,8 @@
 
 use core::arch::global_asm;
 
-pub mod gic;
 pub mod gicv3;
 pub mod mmu;
-pub mod psci;
 pub mod timer;
 pub mod vectors;
 

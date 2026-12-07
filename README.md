@@ -60,16 +60,13 @@ cargo run --release -p mkimage -- \
 
 Three things about that are deliberate:
 
-- **The toolchain is pinned to Rust 1.95.0.** Patina 23 is written against the
-  variadic-argument interface as it stood while `c_variadic` was unstable, and
-  1.99 stabilized the feature with the method renamed. `rust-toolchain.toml`
-  pins 1.95.0, and `.cargo/config.toml` sets the flags and `RUSTC_BOOTSTRAP=1`
-  that Patina's own build script verifies — Patina's supported arrangement, on
-  stable rather than nightly.
-- **Patina is a submodule, not a vendored copy.** `third_party/patina` is pinned
-  to the commit that published the crates this firmware uses, every Patina crate
-  resolves into it by path, and the one rename the newer interface needs is a
-  patch file that `scripts/prepare-patina.sh` applies. See
+- **Built on stable with `RUSTC_BOOTSTRAP=1`.** `.cargo/config.toml` sets the
+  flags and `RUSTC_BOOTSTRAP=1` that Patina's own build script verifies —
+  Patina's supported arrangement, on stable rather than nightly.
+- **Patina is a submodule, not a vendored copy.** `third_party/patina` and
+  `third_party/patina-paging` are pinned submodules, every Patina crate
+  resolves into them by path via `[patch.crates-io]`, and the small patches
+  needed on top are applied by `scripts/prepare-patina.sh`. See
   `third_party/README.md`.
 - **The machine is started with GICv3.** The platform describes a GICv3 to the
   core and to the operating system, which is what `-machine virt,gic-version=3`

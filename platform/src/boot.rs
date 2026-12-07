@@ -9,15 +9,17 @@
 //! from. There are no variable services yet, so there is no `BootOrder` to
 //! honour.
 
-use core::{
-    ffi::c_void,
-    mem::MaybeUninit,
-    ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::{ffi::c_void, ptr::NonNull};
 
-use patina::component::component;
-use patina::error::Result;
+use patina::component::{
+    component,
+    params::Handle,
+    service::{
+        Service,
+        uefi_services::protocol::{ProtocolPtr, ProtocolServices},
+    },
+};
+use patina::error::{EfiError, Result};
 use patina::pi::protocol::bds::{BdsProtocol, PROTOCOL_GUID};
 use patina::standard::efi::{self, Guid};
 use patina::uefi::boot_services::{
@@ -27,8 +29,6 @@ use patina::uefi::boot_services::{
 /// The removable-media fallback every bootable ESP carries.
 const FALLBACK_PATH: &str = "\\EFI\\BOOT\\BOOTAA64.EFI";
 
-/// The protocol GUID as a static, which is what installing an interface wants.
-static BDS_GUID: Guid = PROTOCOL_GUID.into_inner();
 static LOADED_IMAGE_GUID: Guid = efi::protocols::loaded_image::PROTOCOL_GUID;
 static SIMPLE_FILE_SYSTEM_GUID: Guid = efi::protocols::simple_file_system::PROTOCOL_GUID;
 static DEVICE_PATH_GUID: Guid = efi::protocols::device_path::PROTOCOL_GUID;
@@ -36,20 +36,17 @@ static DEVICE_PATH_GUID: Guid = efi::protocols::device_path::PROTOCOL_GUID;
 static Q1N1_OPTIONS: [u16; 6] = [
     '-' as u16, '-' as u16, 'x' as u16, 'n' as u16, 'u' as u16, 0,
 ];
-static mut BOOT_SERVICES: MaybeUninit<StandardBootServices> = MaybeUninit::uninit();
-static BOOT_SERVICES_READY: AtomicBool = AtomicBool::new(false);
 
 static BDS: BdsProtocol = BdsProtocol { entry: boot };
 
 extern "efiapi" fn boot(_this: *mut BdsProtocol) {
     log::info!("BDS: beginning boot selection");
-    if !BOOT_SERVICES_READY.load(Ordering::Acquire) {
+    let raw_bs = crate::tables::boot_services();
+    if raw_bs.is_null() {
         log::error!("BDS: Boot Services were not captured during dispatch");
         park();
     }
-    // SAFETY: Boot::entry_point initializes this once before the DXE dispatcher
-    // enters BDS, and the value is immutable for the rest of the boot.
-    let boot_services = unsafe { (*core::ptr::addr_of!(BOOT_SERVICES)).assume_init_ref() };
+    let boot_services = StandardBootServices::new(raw_bs);
 
     // The DXE core's image is the parent of what BDS loads.
     let parent = match boot_services
@@ -137,23 +134,14 @@ pub struct Boot;
 
 #[component]
 impl Boot {
-    fn entry_point(self, boot_services: StandardBootServices) -> Result<()> {
-        // SAFETY: this component is dispatched once, and the services object
-        // retains a pointer to Patina's firmware-lifetime boot-services table.
-        unsafe {
-            (*core::ptr::addr_of_mut!(BOOT_SERVICES)).write(boot_services.clone());
-        }
-        BOOT_SERVICES_READY.store(true, Ordering::Release);
+    fn entry_point(self, protocols: Service<dyn ProtocolServices>, image: Handle) -> Result<()> {
+        crate::tables::init(*protocols, *image).ok_or(EfiError::NotFound)?;
 
-        // SAFETY: `BDS` is a static of the structure the GUID names, and it
-        // outlives the boot.
-        unsafe {
-            boot_services.install_protocol_interface_unchecked(
-                None,
-                &BDS_GUID,
-                &BDS as *const BdsProtocol as *mut c_void,
-            )?;
-        }
+        // `BDS` is a static of the structure the GUID names, and it outlives
+        // the boot.
+        let bds_ptr = ProtocolPtr::from_raw(&BDS as *const BdsProtocol as *mut c_void)
+            .ok_or(EfiError::InvalidParameter)?;
+        protocols.install_interface(None, PROTOCOL_GUID, bds_ptr)?;
         Ok(())
     }
 }

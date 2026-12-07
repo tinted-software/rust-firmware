@@ -131,6 +131,12 @@ unsafe impl Sync for VirtioBlk {}
 impl VirtioBlk {
     /// Opens `device` when it is a virtio block device.
     pub fn open(device: &PciDevice) -> Option<VirtioBlk> {
+        // PciTransport::drop resets its device. Filter IDs BEFORE opening a
+        // transport so probing cannot reset another virtio device.
+        let id = (device.read32(0) >> 16) as u16;
+        if !device.is_virtio() || !matches!(id, 0x1001 | 0x1042) {
+            return None;
+        }
         // The transport reads its capabilities through the BARs, so decoding and
         // bus mastering come first.
         device.enable();
